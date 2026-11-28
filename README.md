@@ -1,5 +1,7 @@
 # AI-stock-council-sim (Stock Council Simulator · v2.1 Behavioral Finance Lab)
 
+[![Open in Streamlit](https://static.streamlit.io/badges/streamlit_badge_black_white.svg)](https://ai-stock-council-sim.streamlit.app/)
+
 **Language:** **English** | [ภาษาไทย](README.th.md)
 
 A standalone **Multi-Agent Behavioral Finance Simulator & Research Lab** that analyzes equities using **100% recent news + 7-day price change percentage ONLY** — strictly **zero technical indicators** (no RSI, MACD, moving averages, or chart patterns).
