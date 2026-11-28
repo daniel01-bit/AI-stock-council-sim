@@ -2,7 +2,7 @@
 
 [![Open in Streamlit](https://static.streamlit.io/badges/streamlit_badge_black_white.svg)](https://ai-stock-council-sim.streamlit.app/)
 
-**ภาษา:** [English](README.md) | **ภาษาไทย**
+**ภาษา:** [English](README.md) | **ภาษาไทย** · [บทบาทของคน vs AI](#บทบาทของคน-vs-ai-human-vs-ai-roles)
 
 ระบบจำลองสภานักลงทุนและห้องแล็บวิจัยด้าน **Behavioral Finance** แบบ Multi-Agent ที่วิเคราะห์หุ้นด้วย **ข่าวล่าสุด 100% + เปอร์เซ็นต์การเปลี่ยนแปลงราคา 7 วันเท่านั้น** — **ไม่ใช้ Technical Indicators ใดๆ ทั้งสิ้น** (ไม่มี RSI, MACD, Moving Averages หรือ Chart Patterns)
 
@@ -139,10 +139,23 @@ DEBATE_ROUNDS=2
 python -m streamlit run app.py
 ```
 
-### 4. รันชุดทดสอบอัตโนมัติ (13 Tests — ไม่ต้องใช้ API Key)
+### 4. รันชุดทดสอบอัตโนมัติ (22 Tests — ไม่ต้องใช้ API Key)
 ```powershell
 python -m pytest -v
 ```
+
+---
+
+<a id="บทบาทของคน-vs-ai-human-vs-ai-roles"></a>
+## บทบาทของคน vs AI (Human vs. AI Roles)
+
+โปรเจกต์นี้พัฒนาโดยให้ **มนุษย์เป็นคนคุมโจทย์วิจัย สถาปัตยกรรม และการตรวจคุณภาพจริง** และใช้ **AI Coding Assistant เป็นผู้ช่วยลงมือเขียนโค้ดและเร่งความเร็วในการพัฒนา**:
+
+| ด้าน | สิ่งที่คนทำ (ผู้สร้าง) | สิ่งที่ AI ทำ (AI Coding Assistant) |
+| :--- | :--- | :--- |
+| **การตั้งโจทย์และออกแบบกรอบวิจัย Behavioral Finance** | กำหนดเงื่อนไขหลักของงานวิจัย (**ใช้ข่าวล่าสุด 100% + การเปลี่ยนแปลงราคา 7 วันเท่านั้น** ห้ามใช้ Technical Indicators), ออกแบบกติกา 4-Stage Information Asymmetry / Fog-of-War, สั่งทำ Parallel Counterfactual Lab 4 แขนง (Ablation Study), ระบบ Meta-Judge 3 โมเดล (Option B: Anti-Self-Vote + Brier Score) และการวัดผลแบบไร้ Look-ahead (`T+1D/5D/10D vs SPY`) | แปลงกติกาทั้งหมดเป็น Pydantic v2 Schemas (`src/schemas.py`), เขียน Prompt Firewall แยกตาม Stage (`src/prompts.py`), ระบบ Async Orchestrator, สูตรคำนวณ Behavioral Telemetry (`herding_rate`, `entropy`, `polarization`) และ Forward-Run Evaluator แบบ Idempotent (`src/evaluator.py`) |
+| **การตัดสินใจด้านสถาปัตยกรรม แผนเทรน และ UX** | ฟันธงทางเลือกหลักทุกจุด: แยกเทรนตัว AI ของโปรเจกต์นี้ให้แม่นก่อนยังไม่เมิร์จกับระบบเทรด, เลือกทำ **Path A (Forward Auto-Collector) คู่กับ Path B (Masked Historical Dataset + Level 1 Calibration)** แทนการรีบ Fine-tune ทั้งที่ข้อมูลยังไม่พอ, สั่งอัปเกรดเป็นเนื้อข่าวจริง SEC 8-K Exhibit 99.1 และกำกับ UI/UX ทุกส่วน (กราฟแท่งเทียน TradingView, ระบบแปลภาษาไทย, โหมด Preview, การ Deploy แบบไม่เปิดเผย API Key) | พัฒนา Multi-Provider Async Clients (`src/llm_client.py` รองรับ `google-genai`, OpenAI, Anthropic, Ollama), ระบบดึงและปิดบังชื่อ/วันที่/ระดับราคาจาก SEC 8-K Exhibit 99.1 (`src/historical_dataset.py`), Level 1 L2 Logistic Calibrator ด้วย NumPy ล้วน + ตัวส่งออก Unsloth SFT/DPO (`scripts/train_calibrator.py`), หน้าเว็บ Streamlit (`app.py`, `src/candlestick_chart.py`, `src/outcome_tracker.py`, `src/translator.py`) และรองรับ `st.secrets` บน Cloud |
+| **การทดสอบจริง ตรวจจับปัญหา และคุมความปลอดภัย** | ทดลองรันจริงบนหุ้น (`NVDA`, `AAPL`, `AMD`), ตรวจความเรียบร้อยของหน้า Dashboard และพอร์ต GitHub, สั่งตรวจสอบการรั่วไหลของคีย์ลับก่อนเปิด Public และอนุมัติทุกด่านก่อนปล่อยขึ้นออนไลน์ | วิเคราะห์ต้นตอปัญหาจาก Log จริง (ข้อความ `TimeoutError` ว่าง, โควตา `429`/`503` และระบบ Failover, การยิง `yfinance` ซ้ำแบบ N+1, ข่าว Off-Topic ปนเข้ามา, เนื้อหา 8-K ที่บางเกินไป), สแกนยืนยัน 0 Secret Leaks ทั้ง Git History, นำขึ้น Streamlit Community Cloud และดูแลชุดทดสอบอัตโนมัติ **`22/22 pytest` ผ่านครบ** |
 
 ---
 

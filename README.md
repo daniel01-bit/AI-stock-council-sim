@@ -2,7 +2,7 @@
 
 [![Open in Streamlit](https://static.streamlit.io/badges/streamlit_badge_black_white.svg)](https://ai-stock-council-sim.streamlit.app/)
 
-**Language:** **English** | [ภาษาไทย](README.th.md)
+**Language:** **English** | [ภาษาไทย](README.th.md) · [Human vs. AI Roles](#human-vs-ai-engineering-ownership)
 
 A standalone **Multi-Agent Behavioral Finance Simulator & Research Lab** that analyzes equities using **100% recent news + 7-day price change percentage ONLY** — strictly **zero technical indicators** (no RSI, MACD, moving averages, or chart patterns).
 
@@ -139,10 +139,22 @@ Double-click `run_dashboard.bat` on Windows, or run:
 python -m streamlit run app.py
 ```
 
-### 4. Run Automated Tests (13 Tests, No API Key Required)
+### 4. Run Automated Tests (22 Tests, No API Key Required)
 ```powershell
 python -m pytest -v
 ```
+
+---
+
+## Human vs. AI Engineering Ownership
+
+This project was built through **human-led product, research & architecture engineering** paired with an **AI coding assistant** for implementation acceleration:
+
+| Area | What the Human Did (Creator) | What the AI Did (AI Coding Assistant) |
+| :--- | :--- | :--- |
+| **Problem Framing & Behavioral Finance Design** | Defined the core Behavioral Finance constraint (**100% recent news + 7-day price change % only**, zero technical indicators), designed the 4-stage Information-Asymmetry / Fog-of-War protocol, mandated the 4-branch Counterfactual Lab (Ablation Study), Option B 3-Model Meta-Judges (anti-self-vote + Brier Score), and strict zero look-ahead Forward-Run evaluation (`T+1D/5D/10D vs SPY`). | Formalized all contracts into strict Pydantic v2 schemas (`src/schemas.py`), implemented structurally firewalled prompt builders (`src/prompts.py`), async `CouncilOrchestrator`, behavioral telemetry (`herding_rate`, `entropy`, `polarization`), and the idempotent evaluator (`src/evaluator.py`). |
+| **Architecture, Training Strategy & Product UX** | Directed key engineering trade-offs: keeping this lab standalone before merging with execution systems, choosing **Path A (Forward Auto-Collector) + Path B (Masked Historical Dataset + Level 1 Calibration)** over premature fine-tuning, upgrading to real SEC 8-K Exhibit 99.1 press-release text, and guiding UI/UX polish (TradingView candlestick chart, Thai i18n/translator, Preview mode, safe Streamlit Cloud deployment). | Implemented multi-provider async clients (`src/llm_client.py` with `google-genai`, OpenAI, Anthropic, Ollama), SEC 8-K Exhibit 99.1 entity/date/price-masked dataset builder (`src/historical_dataset.py`), pure-NumPy Level 1 L2 Logistic Calibrator & Unsloth SFT/DPO exporter (`scripts/train_calibrator.py`), Streamlit UI (`app.py`, `src/candlestick_chart.py`, `src/outcome_tracker.py`, `src/translator.py`), and `st.secrets` cloud config. |
+| **Real-World Testing, Auditing & Hardening** | Executed live runs (`NVDA`, `AAPL`, `AMD`), audited UI clarity and GitHub portfolio readiness, enforced full secret/key leakage audits before going public, and reviewed/approved every hardening and deployment milestone. | Diagnosed live API/runtime bottlenecks (`asyncio.TimeoutError` empty strings, `429`/`503` Free-Tier quota/failover, N+1 `yfinance` evaluator calls, off-topic news noise, thin 8-K metadata), verified zero secret leaks across git history, deployed to Streamlit Community Cloud, and maintained **`22/22` passing `pytest` tests**. |
 
 ---
 
