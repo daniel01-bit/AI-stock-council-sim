@@ -68,6 +68,21 @@ def load_session(path_or_filename: Path | str, history_dir: Path = HISTORY_DIR) 
     return SessionRecord.model_validate_json(candidate.read_text(encoding="utf-8"))
 
 
+def delete_session(filename: str, history_dir: Path = HISTORY_DIR) -> bool:
+    """Safely delete a single saved session JSON file inside `history_dir`."""
+    resolved_dir = history_dir.resolve()
+    name_only = Path(filename).name
+    if not name_only or name_only != filename or not name_only.endswith(".json"):
+        raise ValueError(f"Invalid session filename: {filename}")
+    target = (resolved_dir / name_only).resolve()
+    if target.parent != resolved_dir:
+        raise ValueError(f"Invalid session filename: {filename}")
+    if not target.is_file():
+        return False
+    target.unlink()
+    return True
+
+
 def list_sessions(history_dir: Path = HISTORY_DIR) -> list[SessionSummary]:
     """Return all valid saved sessions sorted newest-first."""
     if not history_dir.exists():

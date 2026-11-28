@@ -228,3 +228,41 @@ def test_paper_portfolio_and_judge_uptime_idempotent_settlement(tmp_path: Path) 
     assert p1.cumulative_portfolio_return_pct > 0.0
     assert p2.settled_trades == p1.settled_trades
     assert p2.cumulative_portfolio_return_pct == p1.cumulative_portfolio_return_pct
+
+
+def test_live_outcome_tracker_computes_return_profit_mfe_mae_and_attribution(tmp_path: Path) -> None:
+    """Verify Path 1 Live Outcome Tracker computes price %, directional profit, MFE/MAE, SPY alpha & Hit/Miss."""
+    from src.outcome_tracker import compute_live_outcome
+
+    mock_council = MockCouncilLLMClient(delay_seconds=0.01)
+    orch = CouncilOrchestrator(
+        llm_client=mock_council,
+        data_fetcher=lambda ticker: _sample_market_context(ticker),
+        history_dir=tmp_path,
+    )
+    rec = asyncio.run(orch.run_simulation("NVDA", debate_rounds=1, save_to_disk=False))
+    # Entry price in _sample_market_context is 165.00 on 2026-11-25; Council verdict is BUY.
+
+    def fake_closes(symbol: str, start_date: str) -> pd.Series:
+        dates = pd.to_datetime(["2026-11-25", "2026-11-26", "2026-11-27", "2026-11-28"])
+        if symbol == "SPY":
+            return pd.Series([500.0, 502.0, 504.0, 505.0], index=dates)  # +1.00%
+        return pd.Series([165.0, 160.05, 181.50, 173.25], index=dates)  # -3.0%, +10.0%, +5.0%
+
+    snap = compute_live_outcome(rec, close_fetcher=fake_closes)
+    assert snap.trading_days_elapsed == 3
+    assert snap.latest_date == "2026-11-28"
+    assert snap.latest_price == 173.25
+    assert snap.price_change_pct == 5.0
+    assert snap.max_gain_pct == 10.0
+    assert snap.max_drawdown_pct == -3.0
+    assert snap.spy_change_pct == 1.0
+    assert snap.excess_vs_spy_pct == 4.0
+    assert snap.council_pnl_pct == 5.0  # BUY on +5% move = +5% profit
+    council_row = snap.attribution_rows[0]
+    assert council_row.status == "HIT"
+    bear_row = next(r for r in snap.attribution_rows if r.actor == "The Paranoid Bear")
+    assert bear_row.vote == "SELL"
+    assert bear_row.simulated_pnl_pct == -5.0
+    assert bear_row.status == "MISS"
+

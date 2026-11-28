@@ -9,11 +9,18 @@ from datetime import datetime
 
 import pandas as pd
 import streamlit as st
+import streamlit.components.v1 as components
 
 import config
 from src.avatars import PERSONA_ACCENT_COLOR, get_avatar_svg, judge_display_name
+from src.candlestick_chart import (
+    TimeframeChoice,
+    build_tradingview_candlestick_html,
+    fetch_ohlcv_since,
+)
 from src.data_fetcher import TickerDataError
 from src.evaluator import evaluate_all_history_sessions, load_judge_scoreboard
+from src.i18n import tr
 from src.llm_client import (
     MODEL_BY_SLOT,
     MODEL_TIERS,
@@ -26,6 +33,7 @@ from src.llm_client import (
     find_default_slot_label,
 )
 from src.orchestrator import CouncilOrchestrator
+from src.outcome_tracker import LiveOutcomeSnapshot, compute_live_outcome
 from src.paper_portfolio import rebuild_paper_portfolio_from_history
 from src.preview import build_layout_preview_record
 from src.prompts import PERSONA_BY_ID
@@ -37,7 +45,8 @@ from src.schemas import (
     VoteTally,
 )
 from src.stock_radar import STOCK_GROUPS, HotRadarRow, scan_hot_7d_movers
-from src.storage import list_sessions, load_session
+from src.storage import delete_session, list_sessions, load_session
+from src.translator import translate_session_to_thai
 from src.strategy import evaluate_record_strategy
 
 APP_NAME = "AI-council-sim"
@@ -84,7 +93,7 @@ def _html(markup: str) -> str:
 
 CUSTOM_CSS = """
 <style>
-@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&family=IBM+Plex+Sans:wght@400;500;600;700&family=Newsreader:ital,opsz,wght@0,6..72,500;0,6..72,600;0,6..72,700;1,6..72,400&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Sans+Thai:wght@400;500;600;700&family=Newsreader:ital,opsz,wght@0,6..72,500;0,6..72,600;0,6..72,700;1,6..72,400&family=Noto+Serif+Thai:wght@500;600;700&display=swap');
 
 :root {
     --paper: #ECE9E2;
@@ -105,8 +114,42 @@ CUSTOM_CSS = """
 }
 
 html, body, [class*="css"] {
-    font-family: 'IBM Plex Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+    font-family: 'IBM Plex Sans', 'IBM Plex Sans Thai', -apple-system, BlinkMacSystemFont, sans-serif;
     color: var(--ink);
+}
+
+/* Thai typography & overflow protection: keep same optical size & prevent tone-mark clipping */
+.sidebar-brand-title,
+.hero-app-title,
+.step-title,
+.ticker-headline,
+.winner-title {
+    font-family: 'Newsreader', 'Noto Serif Thai', Georgia, serif !important;
+}
+.sidebar-group-label,
+.kpi-label,
+.hero-chip,
+.pill,
+.editorial-list-title {
+    font-family: 'IBM Plex Mono', 'IBM Plex Sans Thai', monospace !important;
+}
+.vote-card,
+.kpi-card,
+.kpi-card-subtle,
+.step-card,
+.winner-card,
+.briefing-lead,
+.debate-body,
+.editorial-list-card,
+.editorial-table td,
+.editorial-table th {
+    overflow-wrap: break-word;
+    word-break: break-word;
+    line-height: 1.48;
+}
+section[data-testid="stSidebar"] [data-testid="stWidgetLabel"] p {
+    white-space: nowrap;
+    font-size: 0.86rem;
 }
 
 .stApp {
@@ -901,6 +944,56 @@ section[data-testid="stSidebar"] {
 .editorial-table tbody tr:hover td {
     background: rgba(212, 175, 106, 0.06);
 }
+
+/* Compact round red X button for History Clear */
+.st-key-hist_toggle_clear_btn {
+    display: flex;
+    justify-content: flex-end;
+}
+.st-key-hist_toggle_clear_btn button {
+    width: 28px !important;
+    height: 28px !important;
+    min-height: 28px !important;
+    padding: 0 !important;
+    border-radius: 50% !important;
+    background-color: #B91C1C !important;
+    border: 1px solid #991B1B !important;
+    color: #FFFFFF !important;
+    font-size: 0.78rem !important;
+    font-weight: 700 !important;
+    line-height: 1 !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+}
+.st-key-hist_toggle_clear_btn button:hover {
+    background-color: #DC2626 !important;
+    border-color: #EF4444 !important;
+    color: #FFFFFF !important;
+}
+.st-key-hist_toggle_clear_btn button p,
+.st-key-hist_toggle_clear_btn button span {
+    color: #FFFFFF !important;
+    margin: 0 !important;
+    line-height: 1 !important;
+}
+
+/* Delete confirmation box with crisp Burgundy red typography */
+.delete-confirm-box {
+    background-color: #FBF4F4 !important;
+    border: 1.5px solid #801828 !important;
+    border-radius: 8px;
+    padding: 0.78rem 0.9rem;
+    margin: 0.45rem 0 0.65rem 0;
+    font-size: 0.84rem;
+    line-height: 1.48;
+    color: #7A1424 !important;
+    font-weight: 500;
+}
+.delete-confirm-box strong {
+    color: #5C0B18 !important;
+    font-weight: 700;
+}
 </style>
 """
 
@@ -1106,28 +1199,89 @@ h1, h2, h3, h4, label,
     outline-color: #5C667A;
 }
 
-/* Native Streamlit Inputs, Selectbox, Popovers, Expanders, Containers */
-.stTextInput input,
-.stTextInput > div > div,
-.stSelectbox div[data-baseweb="select"] > div {
-    background-color: #1F2229 !important;
-    color: #E7E4DC !important;
-    border-color: #2C303A !important;
+/* Native Streamlit Inputs, Selectbox, Popovers, Expanders, Containers — Dark Box + Glowing Gold Text */
+[data-testid="stSelectbox"] > div,
+[data-testid="stSelectbox"] [data-baseweb="select"],
+[data-testid="stSelectbox"] [data-baseweb="select"] > div,
+[data-testid="stSelectbox"] [role="combobox"],
+div[data-baseweb="select"] > div,
+[data-testid="stTextInput"] > div,
+[data-testid="stTextInput"] [data-baseweb="input"],
+[data-testid="stTextInput"] [data-baseweb="base-input"],
+div[data-baseweb="input"],
+div[data-baseweb="base-input"] {
+    background: #1A1D24 !important;
+    background-color: #1A1D24 !important;
+    border-color: rgba(243, 207, 122, 0.38) !important;
+    border-radius: 8px !important;
+    color: #F3CF7A !important;
 }
-.stTextInput input::placeholder {
-    color: #717784 !important;
+[data-testid="stSelectbox"] [data-baseweb="select"] > div > div,
+[data-testid="stSelectbox"] [data-baseweb="select"] > div > div *,
+[data-testid="stTextInput"] input {
+    background: transparent !important;
+    background-color: transparent !important;
+}
+[data-testid="stSelectbox"] [data-baseweb="select"] *,
+[data-testid="stSelectbox"] [role="combobox"],
+[data-testid="stSelectbox"] [role="combobox"] *,
+[data-testid="stTextInput"] input,
+div[data-baseweb="select"] span,
+div[data-baseweb="select"] input,
+div[data-baseweb="select"] div {
+    color: #F3CF7A !important;
+    -webkit-text-fill-color: #F3CF7A !important;
+    text-shadow: 0 0 8px rgba(243, 207, 122, 0.55) !important;
+    caret-color: #F3CF7A !important;
+    font-weight: 500 !important;
+}
+[data-testid="stSelectbox"] svg,
+div[data-baseweb="select"] svg {
+    fill: #F3CF7A !important;
+    color: #F3CF7A !important;
+    filter: drop-shadow(0 0 4px rgba(243, 207, 122, 0.45));
+}
+[data-testid="stTextInput"] input::placeholder {
+    color: rgba(243, 207, 122, 0.45) !important;
+    -webkit-text-fill-color: rgba(243, 207, 122, 0.45) !important;
+    text-shadow: none !important;
+}
+/* Stock Ticker input exception: glowing navy blue */
+[data-testid="stTextInput"] input[aria-label="Ticker"] {
+    color: #163A70 !important;
+    -webkit-text-fill-color: #163A70 !important;
+    text-shadow: 0 0 8px rgba(37, 99, 235, 0.55) !important;
+    caret-color: #163A70 !important;
+    font-weight: 700 !important;
+}
+[data-testid="stTextInput"] input[aria-label="Ticker"]::placeholder {
+    color: rgba(22, 58, 112, 0.48) !important;
+    -webkit-text-fill-color: rgba(22, 58, 112, 0.48) !important;
+    text-shadow: none !important;
 }
 
 div[data-baseweb="popover"],
+div[data-baseweb="popover"] > div,
 div[data-baseweb="popover"] ul,
 div[data-baseweb="menu"],
-ul[role="listbox"] {
-    background-color: #1F2229 !important;
-    color: #E7E4DC !important;
-    border-color: #2C303A !important;
+ul[role="listbox"],
+li[role="option"] {
+    background-color: #1A1D24 !important;
+    color: #F3CF7A !important;
+    border-color: rgba(243, 207, 122, 0.35) !important;
 }
-li[role="option"]:hover {
-    background-color: #272B34 !important;
+li[role="option"] * {
+    color: #E7E4DC !important;
+    text-shadow: none !important;
+}
+li[role="option"]:hover,
+li[role="option"][aria-selected="true"] {
+    background-color: #272B36 !important;
+}
+li[role="option"]:hover *,
+li[role="option"][aria-selected="true"] * {
+    color: #F3CF7A !important;
+    text-shadow: 0 0 8px rgba(243, 207, 122, 0.5) !important;
 }
 
 div[data-testid="stExpander"] {
@@ -1163,6 +1317,10 @@ div[data-testid="stAlert"] {
     color: #E7E4DC !important;
     border: 1px solid #2C303A !important;
 }
+.stButton > button[kind="secondary"] *,
+.stDownloadButton > button * {
+    color: #E7E4DC !important;
+}
 .stButton > button[kind="secondary"]:hover,
 .stDownloadButton > button:hover {
     background-color: #272B34 !important;
@@ -1175,9 +1333,31 @@ div[data-testid="stAlert"] {
     border: 1px solid #D4AF6A !important;
     font-weight: 600 !important;
 }
+.stButton > button[kind="primary"] *,
+section[data-testid="stSidebar"] .stButton > button[kind="primary"] * {
+    color: #121316 !important;
+}
 .stButton > button[kind="primary"]:hover {
     background-color: #D4AF6A !important;
     color: #121316 !important;
+}
+.st-key-hist_toggle_clear_btn button,
+section[data-testid="stSidebar"] .st-key-hist_toggle_clear_btn button {
+    background-color: #B91C1C !important;
+    border-color: #DC2626 !important;
+    color: #FFFFFF !important;
+}
+.st-key-hist_toggle_clear_btn button *,
+section[data-testid="stSidebar"] .st-key-hist_toggle_clear_btn button * {
+    color: #FFFFFF !important;
+}
+.delete-confirm-box,
+section[data-testid="stSidebar"] .delete-confirm-box,
+section[data-testid="stSidebar"] .delete-confirm-box * {
+    color: #7A1424 !important;
+}
+section[data-testid="stSidebar"] .delete-confirm-box strong {
+    color: #5C0B18 !important;
 }
 
 /* Tabs & Sliders */
@@ -1463,43 +1643,195 @@ def _render_scoreboard_table(judges: dict[str, JudgeTrackRecord]) -> None:
     _render_editorial_table(rows)
 
 
+@st.cache_data(ttl=300, show_spinner=False)
+def _cached_live_outcome(session_id: str, record_json: str) -> LiveOutcomeSnapshot:
+    """Cache live price fetch per session for 5 minutes (no new news, zero disk writes)."""
+    rec = SessionRecord.model_validate_json(record_json)
+    return compute_live_outcome(rec)
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def _cached_ohlcv(
+    ticker: str,
+    entry_date: str,
+    timeframe: TimeframeChoice,
+) -> tuple[list[dict], list[dict], TimeframeChoice, str | None]:
+    """Cache OHLCV candlestick fetch for 5 minutes."""
+    return fetch_ohlcv_since(ticker, entry_date, timeframe)
+
+
+def _render_live_outcome_tracker(record: SessionRecord) -> None:
+    """Path 1 Per-Session Live Price & Profit Tracker (Run Date -> Latest Viewed Date)."""
+    if record.session_id == "PREVIEW":
+        return
+
+    th = bool(st.session_state.get("thai_mode", False))
+    dark_mode = bool(st.session_state.get("dark_mode", False))
+    st.divider()
+    hdr_col, toggle_col, btn_col = st.columns([2.2, 1.3, 0.7], vertical_alignment="center")
+    with hdr_col:
+        st.subheader(tr("sec_live_tracker", th))
+    with toggle_col:
+        track_on = st.toggle(tr("track_toggle", th), value=True, key="track_live_price_on")
+    with btn_col:
+        if st.button(tr("refresh_price_btn", th), width="stretch", key=f"refresh_px_{record.session_id}"):
+            _cached_live_outcome.clear()
+            _cached_ohlcv.clear()
+            st.rerun()
+
+    if not track_on:
+        return
+
+    try:
+        snap = _cached_live_outcome(record.session_id, record.model_dump_json())
+    except Exception as exc:
+        st.warning(f"Could not fetch latest price for {record.ticker}: {exc}")
+        return
+
+    st.caption(
+        f"{snap.ticker} · {snap.entry_date} → {snap.latest_date} "
+        f"({snap.trading_days_elapsed} trading day(s)) · Checked {snap.checked_at_utc}"
+    )
+
+    k1, k2, k3, k4, k5 = st.columns(5)
+    k1.metric(
+        tr("trk_entry_latest", th),
+        f"${snap.latest_price:,.2f}",
+        delta=f"{tr('trk_from', th)} ${snap.entry_price:,.2f}",
+        delta_color="off",
+    )
+    k2.metric(
+        tr("trk_price_chg", th),
+        f"{snap.price_change_pct:+.2f}%",
+        delta=f"{tr('trk_mfe_mae', th)} {snap.max_gain_pct:+.1f}%/{snap.max_drawdown_pct:+.1f}%",
+        delta_color="off",
+    )
+    k3.metric(
+        tr("trk_council_pnl", th),
+        f"{snap.council_pnl_pct:+.2f}%",
+        delta=record.final_verdict,
+        delta_color="off",
+    )
+    k4.metric(
+        tr("trk_strat_pnl", th),
+        f"{snap.strategy_pnl_pct:+.2f}%",
+        delta=f"{snap.strategy_action} {snap.strategy_alloc_pct:.0f}%",
+        delta_color="off",
+    )
+    if snap.excess_vs_spy_pct is not None and snap.spy_change_pct is not None:
+        k5.metric(
+            tr("trk_vs_spy", th),
+            f"{snap.excess_vs_spy_pct:+.2f}%",
+            delta=f"SPY {snap.spy_change_pct:+.2f}%",
+            delta_color="off",
+        )
+    else:
+        k5.metric(tr("trk_vs_spy", th), "—", delta=tr("trk_pending_close", th), delta_color="off")
+
+    # TradingView Candlestick Chart (Entry Date -> Latest Viewed Date, 1H / 4H / 1D)
+    tf_label_map: dict[str, TimeframeChoice] = (
+        {"1 ชม. (1H)": "1H", "4 ชม. (4H)": "4H", "1 วัน (1D)": "1D"}
+        if th
+        else {"1H": "1H", "4H": "4H", "1D": "1D"}
+    )
+    tf_choice_label = st.radio(
+        "กรอบเวลา (Timeframe)" if th else "Timeframe",
+        options=list(tf_label_map.keys()),
+        index=0,
+        horizontal=True,
+        key=f"tv_tf_{record.session_id}",
+    )
+    selected_tf: TimeframeChoice = tf_label_map[tf_choice_label]
+
+    try:
+        candles, volumes, effective_tf, tf_note = _cached_ohlcv(
+            snap.ticker,
+            snap.entry_date,
+            selected_tf,
+        )
+    except Exception as exc:
+        candles, volumes, effective_tf, tf_note = [], [], selected_tf, f"Could not load OHLCV candles: {exc}"
+
+    if tf_note:
+        st.caption(tf_note)
+
+    if candles:
+        tv_html = build_tradingview_candlestick_html(
+            ticker=snap.ticker,
+            timeframe=effective_tf,
+            candles=candles,
+            volumes=volumes,
+            entry_price=snap.entry_price,
+            entry_date=snap.entry_date,
+            dark_mode=dark_mode,
+            height=410,
+        )
+        components.html(tv_html, height=418, scrolling=False)
+    elif snap.trading_days_elapsed == 0:
+        st.info(tr("trk_no_new_days", th))
+    else:
+        chart_df = pd.DataFrame(
+            [{"Date": d, "Return %": pct} for d, _, pct in snap.price_path]
+        ).set_index("Date")
+        st.line_chart(chart_df, height=210)
+
+    with st.expander(tr("trk_who_right", th), expanded=snap.trading_days_elapsed > 0):
+        col_member = "สมาชิก / โมเดล" if th else "Member / Model"
+        col_role = "บทบาท" if th else "Role"
+        col_call = "คำตัดสิน" if th else "Call"
+        col_pnl = "กำไรจำลอง" if th else "Simulated Profit"
+        col_res = "ผลลัพธ์" if th else "Result"
+        attr_rows = [
+            {
+                col_member: r.actor,
+                col_role: r.role,
+                col_call: r.vote,
+                col_pnl: f"{r.simulated_pnl_pct:+.2f}%",
+                col_res: "✅ HIT" if r.status == "HIT" else ("❌ MISS" if r.status == "MISS" else ("➖ HOLD" if r.status == "HOLD" else "⚪ FLAT")),
+            }
+            for r in snap.attribution_rows
+        ]
+        _render_editorial_table(attr_rows)
+
+
 def _render_strategy_and_paper_portfolio(active_record: SessionRecord | None) -> None:
     """Render v2.3 Standalone Event-Driven Strategy Ticket and T+5D Paper Portfolio Ledger."""
+    th = bool(st.session_state.get("thai_mode", False))
     if active_record is not None:
         ticket = active_record.strategy_ticket or evaluate_record_strategy(active_record)
         st.divider()
-        st.subheader("Standalone Strategy Ticket (T+5D Behavioral Mispricing)")
+        st.subheader(tr("sec_strategy", th))
         c1, c2, c3, c4 = st.columns(4)
-        c1.metric("Action", ticket.action)
-        c2.metric("Allocation", f"{ticket.alloc_pct:.1f}%", delta="Max 25% cap")
-        c3.metric("Effective P(Up 5D)", f"{ticket.effective_prob_up_5d:.1f}%", delta=ticket.prob_source)
+        c1.metric(tr("st_action", th), ticket.action)
+        c2.metric(tr("st_alloc", th), f"{ticket.alloc_pct:.1f}%", delta="Max 25% cap")
+        c3.metric(tr("st_prob", th), f"{ticket.effective_prob_up_5d:.1f}%", delta=ticket.prob_source)
         ens_txt = (
             f"{active_record.meta_judge_panel.ensemble_prob_up_5d:.1f}%"
             if (active_record.meta_judge_panel and active_record.meta_judge_panel.ensemble_prob_up_5d is not None)
             else "N/A"
         )
-        c4.metric("De-Biased Ensemble", ens_txt, delta="Anti-FOMO" if ticket.anti_fomo_divergence else "Aligned")
+        c4.metric(tr("st_ensemble", th), ens_txt, delta="Anti-FOMO" if ticket.anti_fomo_divergence else "Aligned")
 
         _render_list_card(
-            "Deterministic Strategy Gate Audit",
+            tr("gate_audit", th),
             ticket.gate_notes,
             "No gate audit notes.",
         )
 
     st.divider()
-    st.subheader("Standalone Paper Portfolio Ledger (T+5D vs SPY)")
+    st.subheader(tr("sec_portfolio", th))
     portfolio = rebuild_paper_portfolio_from_history(history_dir=config.HISTORY_DIR)
     p1, p2, p3, p4, p5 = st.columns(5)
-    p1.metric("Actionable / Total", f"{portfolio.actionable_trades} / {portfolio.total_sessions}")
-    p2.metric("Abstained (NO TRADE)", portfolio.abstained_sessions)
-    p3.metric("Settled (T+5D)", portfolio.settled_trades, delta=f"{portfolio.open_trades} open")
+    p1.metric(tr("pf_actionable", th), f"{portfolio.actionable_trades} / {portfolio.total_sessions}")
+    p2.metric(tr("pf_abstained", th), portfolio.abstained_sessions)
+    p3.metric(tr("pf_settled", th), portfolio.settled_trades, delta=f"{portfolio.open_trades} open")
     p4.metric(
-        "Win Rate / PF",
+        tr("pf_wr_pf", th),
         f"{portfolio.win_rate * 100:.0f}%" if portfolio.win_rate is not None else "Pending",
         delta=f"PF {portfolio.profit_factor:.2f}" if portfolio.profit_factor is not None else "Awaiting T+5D",
     )
     p5.metric(
-        "Cum Return / MaxDD",
+        tr("pf_ret_dd", th),
         f"{portfolio.cumulative_portfolio_return_pct:+.2f}%",
         delta=f"DD {portfolio.max_drawdown_pct:.2f}%",
     )
@@ -1591,31 +1923,32 @@ def _render_session_god_view(record: SessionRecord) -> None:
     )
 
     # 2. Primary KPI Strip
+    th = bool(st.session_state.get("thai_mode", False))
     st.markdown(
         _html(
             f"""
             <div class="kpi-grid">
                 <div class="kpi-card">
-                    <div class="kpi-label">7D Price</div>
+                    <div class="kpi-label">{html.escape(tr("kpi_7d_price", th))}</div>
                     <div class="kpi-value">${briefing.price_end:,.2f}</div>
                     <div class="kpi-sub {delta_cls}">
                         {briefing.price_change_7d_pct:+.2f}% (from ${briefing.price_start_7d:,.2f})
                     </div>
                 </div>
                 <div class="kpi-card">
-                    <div class="kpi-label">Final Vote</div>
+                    <div class="kpi-label">{html.escape(tr("kpi_final_vote", th))}</div>
                     <div class="kpi-value">{record.stage3_tally.BUY}B / {record.stage3_tally.HOLD}H / {record.stage3_tally.SELL}S</div>
-                    <div class="kpi-sub delta-flat">After debate</div>
+                    <div class="kpi-sub delta-flat">{html.escape(tr("kpi_after_debate", th))}</div>
                 </div>
                 <div class="kpi-card">
-                    <div class="kpi-label">Initial Vote</div>
+                    <div class="kpi-label">{html.escape(tr("kpi_initial_vote", th))}</div>
                     <div class="kpi-value">{record.stage1_tally.BUY}B / {record.stage1_tally.HOLD}H / {record.stage1_tally.SELL}S</div>
-                    <div class="kpi-sub delta-flat">Before debate</div>
+                    <div class="kpi-sub delta-flat">{html.escape(tr("kpi_before_debate", th))}</div>
                 </div>
                 <div class="kpi-card">
-                    <div class="kpi-label">Changed Minds</div>
+                    <div class="kpi-label">{html.escape(tr("kpi_changed", th))}</div>
                     <div class="kpi-value">{shifts_count} / {len(record.stage1_votes)}</div>
-                    <div class="kpi-sub delta-flat">Switched stance</div>
+                    <div class="kpi-sub delta-flat">{html.escape(tr("kpi_switched", th))}</div>
                 </div>
             </div>
             """
@@ -1631,23 +1964,23 @@ def _render_session_god_view(record: SessionRecord) -> None:
                 f"""
                 <div class="kpi-grid-5">
                     <div class="kpi-card-subtle">
-                        <div class="kpi-label">Herding</div>
+                        <div class="kpi-label">{html.escape(tr("kpi_herding", th))}</div>
                         <div class="kpi-value-sm">{bm.herding_rate * 100:.0f}%</div>
                     </div>
                     <div class="kpi-card-subtle">
-                        <div class="kpi-label">Polarization</div>
+                        <div class="kpi-label">{html.escape(tr("kpi_polarization", th))}</div>
                         <div class="kpi-value-sm">{bm.confidence_polarization:+.2f}</div>
                     </div>
                     <div class="kpi-card-subtle">
-                        <div class="kpi-label">Disagreement</div>
+                        <div class="kpi-label">{html.escape(tr("kpi_disagreement", th))}</div>
                         <div class="kpi-value-sm">{bm.stage3_entropy:.2f}</div>
                     </div>
                     <div class="kpi-card-subtle">
-                        <div class="kpi-label">Avg 5D Up</div>
+                        <div class="kpi-label">{html.escape(tr("kpi_avg_5d_up", th))}</div>
                         <div class="kpi-value-sm">{bm.mean_prob_up_5d_stage3:.1f}%</div>
                     </div>
                     <div class="kpi-card-subtle">
-                        <div class="kpi-label">Avg Position</div>
+                        <div class="kpi-label">{html.escape(tr("kpi_avg_pos", th))}</div>
                         <div class="kpi-value-sm">{bm.mean_position_pct_stage3:+.1f}%</div>
                     </div>
                 </div>
@@ -1660,7 +1993,7 @@ def _render_session_god_view(record: SessionRecord) -> None:
         st.warning(briefing.data_warning)
 
     # 3. Market Brief
-    st.subheader("Market Brief")
+    st.subheader(tr("sec_market_brief", th))
     st.caption(
         f"News + 7-day price only · {briefing.price_start_date} to {briefing.price_end_date} · "
         f"{briefing.discarded_noise_count} noise filtered"
@@ -1672,14 +2005,14 @@ def _render_session_god_view(record: SessionRecord) -> None:
 
     facts_col, side_col = st.columns([1.35, 1.0])
     with facts_col:
-        _render_list_card("Key Facts", briefing.verified_facts, "No facts extracted.")
+        _render_list_card(tr("key_facts", th), briefing.verified_facts, "No facts extracted.")
 
     with side_col:
-        _render_list_card("Catalysts", briefing.key_catalysts, "None identified.")
-        _render_list_card("Risks", briefing.key_risks, "None identified.")
+        _render_list_card(tr("catalysts", th), briefing.key_catalysts, "None identified.")
+        _render_list_card(tr("risks", th), briefing.key_risks, "None identified.")
 
     if record.raw_news:
-        with st.expander(f"News Sources ({len(record.raw_news)})"):
+        with st.expander(f"{tr('news_sources', th)} ({len(record.raw_news)})"):
             for idx, item in enumerate(record.raw_news, start=1):
                 title_md = f"[{item.title}]({item.url})" if item.url else item.title
                 st.markdown(f"**{idx:02d}. {title_md}**")
@@ -1690,12 +2023,12 @@ def _render_session_god_view(record: SessionRecord) -> None:
     st.divider()
 
     # 4. Initial Votes
-    st.subheader("Initial Votes")
+    st.subheader(tr("sec_initial_votes", th))
     st.markdown(
         _html(
             f"""
             <div class="shared-tally-bar">
-                <div class="shared-tally-title">Shared vote count before debate (names hidden)</div>
+                <div class="shared-tally-title">{html.escape(tr("shared_tally_title", th))}</div>
                 <div class="shared-tally-numbers">{html.escape(record.stage1_tally.format_anonymous_line())}</div>
             </div>
             """
@@ -1708,17 +2041,17 @@ def _render_session_god_view(record: SessionRecord) -> None:
     st.divider()
 
     # 5. Council Debate
-    st.subheader("Council Debate")
+    st.subheader(tr("sec_debate", th))
     rounds_present = sorted({turn.round_number for turn in record.debate_transcript})
     if not rounds_present:
         st.caption("No debate turns recorded.")
     else:
-        tab_labels = ["All"] + [f"Round {r}" for r in rounds_present]
+        tab_labels = [tr("tab_all", th)] + [f"{tr('round_prefix', th)} {r}" for r in rounds_present]
         tabs = st.tabs(tab_labels)
 
         with tabs[0]:
             for r in rounds_present:
-                st.markdown(f"**Round {r}**")
+                st.markdown(f"**{tr('round_prefix', th)} {r}**")
                 for turn in [t for t in record.debate_transcript if t.round_number == r]:
                     _render_debate_turn(turn)
 
@@ -1730,12 +2063,12 @@ def _render_session_god_view(record: SessionRecord) -> None:
     st.divider()
 
     # 6. Final Verdict
-    st.subheader("Final Verdict")
+    st.subheader(tr("sec_final_verdict", th))
     _render_tally_strip(record.stage3_tally)
     stage1_lookup = {vote.agent_id: vote for vote in record.stage1_votes}
     _render_vote_cards(record.stage3_votes, stage1_lookup=stage1_lookup)
 
-    st.markdown("**Vote Changes**")
+    st.markdown(f"**{tr('vote_changes', th)}**")
     shift_rows = [
         {
             "Member": shift.agent_name,
@@ -1757,8 +2090,8 @@ def _render_session_god_view(record: SessionRecord) -> None:
     # 7. Experiment Lab
     if record.counterfactual_branches:
         st.divider()
-        st.subheader("Experiment Lab")
-        st.caption("Same news brief tested across four decision setups.")
+        st.subheader(tr("sec_exp_lab", th))
+        st.caption(tr("exp_lab_cap", th))
         branch_rows = []
         for br in record.counterfactual_branches:
             b_metrics = br.behavioral_metrics
@@ -1784,8 +2117,8 @@ def _render_session_god_view(record: SessionRecord) -> None:
     # 8. Meta-Judges
     if meta_panel is not None:
         st.divider()
-        st.subheader("Meta-Judges")
-        st.caption("Three independent judges review the council debate and pick the strongest call.")
+        st.subheader(tr("sec_meta_judges", th))
+        st.caption(tr("meta_judges_cap", th))
 
         if meta_panel.final_decision and meta_panel.final_decision.status == "OK":
             fd = meta_panel.final_decision
@@ -2081,6 +2414,8 @@ def _record_preview_history(record: SessionRecord) -> None:
 def main() -> None:
     if "dark_mode" not in st.session_state:
         st.session_state["dark_mode"] = False
+    if "thai_mode" not in st.session_state:
+        st.session_state["thai_mode"] = False
     if "active_record" not in st.session_state:
         st.session_state["active_record"] = None
     if "active_filename" not in st.session_state:
@@ -2091,7 +2426,14 @@ def main() -> None:
         st.session_state["hot_radar_rows"] = []
     if "preview_history" not in st.session_state:
         st.session_state["preview_history"] = []
+    if "thai_record_cache" not in st.session_state:
+        st.session_state["thai_record_cache"] = {}
+    if "hist_clear_mode" not in st.session_state:
+        st.session_state["hist_clear_mode"] = False
+    if "hist_confirm_delete" not in st.session_state:
+        st.session_state["hist_confirm_delete"] = False
 
+    th = bool(st.session_state.get("thai_mode", False))
     st.markdown(CUSTOM_CSS, unsafe_allow_html=True)
     settings = config.get_settings()
 
@@ -2101,16 +2443,21 @@ def main() -> None:
                 f"""
                 <div class="sidebar-brand">
                     <div class="sidebar-brand-title">{APP_NAME}</div>
-                    <div class="sidebar-brand-sub">Stock debate &amp; consensus desk</div>
+                    <div class="sidebar-brand-sub">{html.escape(tr("brand_sub", th))}</div>
                 </div>
                 """
             ),
             unsafe_allow_html=True,
         )
-        dark_mode = st.toggle("Dark Mode", key="dark_mode")
+        t_dark_col, t_lang_col = st.columns([1.22, 1.0], gap="small")
+        with t_dark_col:
+            dark_mode = st.toggle(tr("dark_mode", th), key="dark_mode")
+        with t_lang_col:
+            thai_mode = st.toggle(tr("thai_mode", th), key="thai_mode")
+        th = bool(thai_mode)
 
         # 1. Stock + Unified Compact Quick Pick & Hot 7D Radar
-        st.markdown('<div class="sidebar-group-label">Stock</div>', unsafe_allow_html=True)
+        st.markdown(f'<div class="sidebar-group-label">{html.escape(tr("sec_stock", th))}</div>', unsafe_allow_html=True)
         ticker_input = st.text_input(
             "Ticker",
             key="ticker_input",
@@ -2118,8 +2465,8 @@ def main() -> None:
             label_visibility="collapsed",
         ).strip().upper()
 
-        with st.expander("Quick Pick & Hot 7D", expanded=False):
-            tab_qp, tab_hot = st.tabs(["Quick Pick", "Hot 7D"])
+        with st.expander(tr("quick_pick_exp", th), expanded=False):
+            tab_qp, tab_hot = st.tabs([tr("tab_quick_pick", th), tr("tab_hot_7d", th)])
 
             with tab_qp:
                 sb_group = st.selectbox(
@@ -2130,7 +2477,6 @@ def main() -> None:
                     key="sb_quick_pick_group",
                 )
                 group_syms = next((syms for g, syms in STOCK_GROUPS if g == sb_group), ())
-                # 2 columns per row so full ticker names (NVDA, AVGO, BTC-USD) never truncate
                 for row_start in range(0, len(group_syms), 2):
                     row_syms = group_syms[row_start : row_start + 2]
                     scols = st.columns(2)
@@ -2153,14 +2499,14 @@ def main() -> None:
                     label_visibility="collapsed",
                     key="sb_radar_group",
                 )
-                if st.button("Scan 7D Movers", type="primary", width="stretch", key="sb_radar_scan"):
+                if st.button(tr("scan_7d_btn", th), type="primary", width="stretch", key="sb_radar_scan"):
                     target_tickers = [
                         sym
                         for g_name, syms in STOCK_GROUPS
                         if scan_group == "All Groups" or g_name == scan_group
                         for sym in syms
                     ]
-                    with st.spinner("Scanning 7D movers..."):
+                    with st.spinner(tr("scanning_7d", th)):
                         try:
                             st.session_state["hot_radar_rows"] = scan_hot_7d_movers(target_tickers, top_n=8)
                         except Exception as exc:
@@ -2168,7 +2514,7 @@ def main() -> None:
 
                 radar_rows: list[HotRadarRow] = st.session_state.get("hot_radar_rows", [])
                 if not radar_rows:
-                    st.caption("Tap Scan to rank biggest 7-day movers.")
+                    st.caption(tr("tap_scan_hint", th))
                 else:
                     for row in radar_rows:
                         move_txt = f"{row.price_change_7d_pct:+.1f}%"
@@ -2182,7 +2528,7 @@ def main() -> None:
                         )
 
         debate_rounds = st.slider(
-            "Debate Rounds",
+            tr("debate_rounds", th),
             min_value=config.MIN_DEBATE_ROUNDS,
             max_value=config.MAX_DEBATE_ROUNDS,
             value=settings.debate_rounds,
@@ -2190,7 +2536,7 @@ def main() -> None:
         )
 
         # 2. Multi-Provider AI Tier Slider Slot
-        st.markdown('<div class="sidebar-group-label">AI Model</div>', unsafe_allow_html=True)
+        st.markdown(f'<div class="sidebar-group-label">{html.escape(tr("sec_ai_model", th))}</div>', unsafe_allow_html=True)
         provider_filter_options = [
             "All Providers",
             "Google Gemini",
@@ -2292,12 +2638,12 @@ def main() -> None:
         )
 
         # 3. Experiment Lab & Selectable Meta-Judge Slots
-        st.markdown('<div class="sidebar-group-label">Lab &amp; Judges</div>', unsafe_allow_html=True)
+        st.markdown(f'<div class="sidebar-group-label">{html.escape(tr("sec_lab_judges", th))}</div>', unsafe_allow_html=True)
         enable_lab = st.toggle(
-            "Run Lab & 3 Meta-Judges",
+            tr("run_lab_toggle", th),
             value=True,
         )
-        with st.expander("Meta-Judge Models", expanded=False):
+        with st.expander(tr("meta_judge_models", th), expanded=False):
             j1_label = st.selectbox(
                 "Judge 1",
                 options=JUDGE_OPTION_LABELS,
@@ -2324,14 +2670,14 @@ def main() -> None:
         judge_models = (judge_specs[0][1], judge_specs[1][1], judge_specs[2][1])
 
         # 4. Actions
-        run_clicked = st.button("Run Simulation", type="primary", width="stretch")
-        preview_clicked = st.button("Preview Layout", type="secondary", width="stretch")
+        run_clicked = st.button(tr("run_sim", th), type="primary", width="stretch")
+        preview_clicked = st.button(tr("preview_layout", th), type="secondary", width="stretch")
 
         # 5. Forward Check
-        st.markdown('<div class="sidebar-group-label">Forward Check</div>', unsafe_allow_html=True)
-        eval_clicked = st.button("Check Returns (1D / 5D / 10D)", width="stretch")
+        st.markdown(f'<div class="sidebar-group-label">{html.escape(tr("sec_forward", th))}</div>', unsafe_allow_html=True)
+        eval_clicked = st.button(tr("check_returns", th), width="stretch")
         if eval_clicked:
-            with st.spinner("Checking realized returns vs SPY..."):
+            with st.spinner(tr("checking_returns", th)):
                 try:
                     updated, _ = evaluate_all_history_sessions(
                         history_dir=config.HISTORY_DIR,
@@ -2348,14 +2694,113 @@ def main() -> None:
                 except Exception as exc:
                     st.error(f"Evaluation failed: {exc}")
 
-        # 6. History (All Live Saved Runs + Session Previews)
+        # 6. History (All Live Saved Runs + Session Previews + Selective Clear with Confirmation)
         sessions = list_sessions(config.HISTORY_DIR)
         previews: list[dict] = st.session_state.get("preview_history", [])
         total_hist = len(sessions) + len(previews)
-        st.markdown(f'<div class="sidebar-group-label">History ({total_hist})</div>', unsafe_allow_html=True)
+
+        h_lbl_col, h_clr_col = st.columns([3.2, 1.0], vertical_alignment="center")
+        with h_lbl_col:
+            st.markdown(
+                f'<div class="sidebar-group-label" style="margin:0.55rem 0 0.32rem 0;">{html.escape(tr("sec_history", th))} ({total_hist})</div>',
+                unsafe_allow_html=True,
+            )
+        with h_clr_col:
+            if total_hist > 0:
+                if st.button("✕", key="hist_toggle_clear_btn", help="Clear history" if not th else "ล้างประวัติ"):
+                    st.session_state["hist_clear_mode"] = not st.session_state["hist_clear_mode"]
+                    st.session_state["hist_confirm_delete"] = False
+                    st.rerun()
 
         if total_hist == 0:
-            st.caption("No runs yet.")
+            st.session_state["hist_clear_mode"] = False
+            st.session_state["hist_confirm_delete"] = False
+            st.caption(tr("no_runs_yet", th))
+        elif st.session_state.get("hist_clear_mode"):
+            all_entries: list[tuple[str, str, str]] = []
+            for item in sessions:
+                tag = f" / {item.meta_verdict}" if item.meta_verdict else ""
+                lbl = f"{item.ticker} · {_format_display_time(item.created_at_utc)} · {item.final_verdict}{tag}"
+                all_entries.append(("live", item.filename, lbl))
+            for pitem in previews:
+                lbl = f"[Preview] {pitem['ticker']} · {pitem['time']} · {pitem['verdict']}"
+                all_entries.append(("preview", pitem["key"], lbl))
+
+            select_all = st.checkbox(
+                "เลือกทั้งหมด" if th else "Select all",
+                key="hist_select_all_cb",
+            )
+            selected_targets: list[tuple[str, str]] = []
+            for kind, key_id, lbl in all_entries:
+                cb_key = f"hist_del_cb_{kind}_{key_id}"
+                if select_all:
+                    st.session_state[cb_key] = True
+                checked = st.checkbox(lbl, key=cb_key)
+                if checked:
+                    selected_targets.append((kind, key_id))
+
+            sel_count = len(selected_targets)
+            if not st.session_state.get("hist_confirm_delete"):
+                del_label = f"ลบที่เลือก ({sel_count})" if th else f"Delete Selected ({sel_count})"
+                if st.button(
+                    del_label,
+                    key="hist_ask_confirm_btn",
+                    type="primary",
+                    width="stretch",
+                    disabled=(sel_count == 0),
+                ):
+                    st.session_state["hist_confirm_delete"] = True
+                    st.rerun()
+            else:
+                confirm_html = (
+                    f'แน่ใจหรือไม่ว่าจะลบประวัติที่เลือกจำนวน <strong>{sel_count}</strong> รายการ? การลบไฟล์จะไม่สามารถกู้คืนได้'
+                    if th
+                    else f'Are you sure you want to delete <strong>{sel_count}</strong> selected item(s)? This cannot be undone.'
+                )
+                st.markdown(
+                    f'<div class="delete-confirm-box">{confirm_html}</div>',
+                    unsafe_allow_html=True,
+                )
+                c_yes, c_no = st.columns(2)
+                with c_yes:
+                    if st.button(
+                        "ยืนยันลบ" if th else "Confirm Delete",
+                        key="hist_confirm_yes_btn",
+                        type="primary",
+                        width="stretch",
+                    ):
+                        active_fn = st.session_state.get("active_filename")
+                        deleted_preview_keys: set[str] = set()
+                        for kind, key_id in selected_targets:
+                            if kind == "live":
+                                try:
+                                    delete_session(key_id, history_dir=config.HISTORY_DIR)
+                                except Exception as exc:
+                                    st.error(f"Delete failed ({key_id}): {exc}")
+                            else:
+                                deleted_preview_keys.add(key_id)
+                            if active_fn == key_id:
+                                st.session_state["active_record"] = None
+                                st.session_state["active_filename"] = None
+                            st.session_state.pop(f"hist_del_cb_{kind}_{key_id}", None)
+
+                        if deleted_preview_keys:
+                            st.session_state["preview_history"] = [
+                                p for p in previews if p["key"] not in deleted_preview_keys
+                            ]
+                        st.session_state["hist_clear_mode"] = False
+                        st.session_state["hist_confirm_delete"] = False
+                        st.session_state["hist_select_all_cb"] = False
+                        st.rerun()
+                with c_no:
+                    if st.button(
+                        "ยกเลิก" if th else "Cancel",
+                        key="hist_confirm_no_btn",
+                        type="secondary",
+                        width="stretch",
+                    ):
+                        st.session_state["hist_confirm_delete"] = False
+                        st.rerun()
         else:
             for item in sessions:
                 tag = f" / {item.meta_verdict}" if item.meta_verdict else ""
@@ -2478,12 +2923,12 @@ def main() -> None:
                 <div class="hero-masthead">
                     <div class="hero-app-title">{APP_NAME}</div>
                     <div class="hero-subtitle">
-                        Five investor personas read the same news, vote blind, debate live, and let three judges score the final call.
+                        {html.escape(tr("hero_sub", th))}
                     </div>
                     <div class="hero-chip-row">
                         <span class="hero-chip">Model: {html.escape(effective_model_id)}</span>
-                        <span class="hero-chip">News + 7D Price Only</span>
-                        <span class="hero-chip">No Technical Indicators</span>
+                        <span class="hero-chip">{html.escape(tr("chip_news_only", th))}</span>
+                        <span class="hero-chip">{html.escape(tr("chip_no_ta", th))}</span>
                     </div>
                 </div>
                 """
@@ -2493,10 +2938,10 @@ def main() -> None:
 
         c1, c2, c3, c4 = st.columns(4)
         steps = [
-            ("01", "Market Brief", "Pulls recent headlines and 7-day price change into one clean summary."),
-            ("02", "Council Debate", "Five personas vote blind, debate across rounds, and cast final ballots."),
-            ("03", "Experiment Lab", "Compares single, isolated, council, and full-herd setups side by side."),
-            ("04", "Meta-Judges", "Three independent judges review the session and track 5-day accuracy."),
+            ("01", tr("step_01_t", th), tr("step_01_d", th)),
+            ("02", tr("step_02_t", th), tr("step_02_d", th)),
+            ("03", tr("step_03_t", th), tr("step_03_d", th)),
+            ("04", tr("step_04_t", th), tr("step_04_d", th)),
         ]
         for col, (num, title, desc) in zip((c1, c2, c3, c4), steps):
             with col:
@@ -2505,8 +2950,8 @@ def main() -> None:
                         f"""
                         <div class="step-card">
                             <div class="step-num">{num}</div>
-                            <div class="step-title">{title}</div>
-                            <div class="step-desc">{desc}</div>
+                            <div class="step-title">{html.escape(title)}</div>
+                            <div class="step-desc">{html.escape(desc)}</div>
                         </div>
                         """
                     ),
@@ -2514,12 +2959,12 @@ def main() -> None:
                 )
 
         st.divider()
-        st.subheader("Judge Scoreboard")
+        st.subheader(tr("sec_scoreboard", th))
         scoreboard = load_judge_scoreboard(config.JUDGE_SCOREBOARD_PATH, default_models=judge_models)
         _render_scoreboard_table(scoreboard.judges)
         _render_strategy_and_paper_portfolio(None)
 
-        if st.button("Open Preview", type="primary"):
+        if st.button(tr("open_preview", th), type="primary"):
             preview_rec = build_layout_preview_record(
                 ticker=ticker_input,
                 model_name=f"{selected_provider}:{effective_model_id}",
@@ -2529,10 +2974,55 @@ def main() -> None:
             _record_preview_history(preview_rec)
             st.rerun()
     else:
-        _render_session_god_view(active_record)
+        display_record = active_record
+        if th:
+            cache_key = f"{active_record.session_id}|{active_record.ticker}|{active_record.created_at_utc}"
+            th_cache: dict[str, SessionRecord] = st.session_state["thai_record_cache"]
+            if cache_key in th_cache:
+                display_record = th_cache[cache_key]
+            else:
+                # Prefer active provider if ready; otherwise fall back to Gemini default key if configured
+                trans_provider = selected_provider
+                trans_model = effective_model_id
+                trans_key, trans_url = _resolve_provider_credentials(
+                    trans_provider,
+                    settings,
+                    session_key_override,
+                    selected_provider,
+                    effective_base_url,
+                )
+                trans_ready, _ = _provider_auth_ready(trans_provider, settings, session_key_override)
+                if not trans_ready and settings.gemini_api_key and settings.gemini_api_key != "your_gemini_api_key_here":
+                    trans_provider = "gemini"
+                    trans_model = settings.default_model
+                    trans_key = settings.gemini_api_key
+                    trans_url = None
+                    trans_ready = True
+
+                if trans_ready:
+                    with st.spinner("กำลังแปลบทวิเคราะห์จาก Researcher และความเห็น Agent เป็นภาษาไทย..."):
+                        try:
+                            async def _run_translate() -> SessionRecord:
+                                async with create_llm_client(
+                                    provider=trans_provider,
+                                    model_name=trans_model,
+                                    api_key=trans_key,
+                                    base_url=trans_url,
+                                ) as t_client:
+                                    return await translate_session_to_thai(active_record, t_client)
+
+                            display_record = asyncio.run(_run_translate())
+                            th_cache[cache_key] = display_record
+                        except Exception as exc:
+                            st.warning(f"แปลเนื้อหาเป็นภาษาไทยไม่สำเร็จ (แสดงต้นฉบับภาษาอังกฤษแทน): {exc}")
+                else:
+                    st.info("ใส่ API Key (หรือเปิด Local Ollama) เพื่อแปลบทวิเคราะห์และความเห็น Agent เป็นภาษาไทยอัตโนมัติ")
+
+        _render_live_outcome_tracker(active_record)
+        _render_session_god_view(display_record)
         _render_strategy_and_paper_portfolio(active_record)
         st.divider()
-        st.subheader("Judge Scoreboard")
+        st.subheader(tr("sec_scoreboard", th))
         scoreboard = load_judge_scoreboard(config.JUDGE_SCOREBOARD_PATH, default_models=judge_models)
         _render_scoreboard_table(scoreboard.judges)
 

@@ -516,10 +516,20 @@ def test_data_fetcher_parses_nested_and_legacy_news_and_7d_window() -> None:
 
 
 def test_storage_and_llm_key_guards(tmp_path: Path) -> None:
+    from src.storage import delete_session
+
     with pytest.raises(MissingAPIKeyError):
         GeminiLLMClient(api_key="")
     with pytest.raises(FileNotFoundError):
         load_session("../../nonexistent.json", history_dir=tmp_path)
+    with pytest.raises(ValueError):
+        delete_session("../../nonexistent.json", history_dir=tmp_path)
+
+    sample = tmp_path / "20261128_000000_NVDA_abcd1234.json"
+    sample.write_text("{}", encoding="utf-8")
+    assert delete_session(sample.name, history_dir=tmp_path) is True
+    assert not sample.exists()
+    assert delete_session(sample.name, history_dir=tmp_path) is False
 
 
 def test_streamlit_app_boots_replays_and_previews_v21_lab(
