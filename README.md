@@ -16,7 +16,7 @@ Built with Python, `google-genai` (Pydantic structured outputs), optional OpenAI
 | :--- | :--- |
 | Authorship | Code written almost entirely by an AI coding assistant; the author designed the experiment, constraints, and UX, and ran/reviewed live sessions |
 | Size | ~10,700 lines of Python (`app.py` alone ~3,000 lines; not yet refactored) |
-| Tests | 22 `pytest` tests with **mocked LLM responses** (all pass). They check pipeline logic, not prediction quality |
+| Tests | 29 `pytest` tests with **mocked LLM responses** (all pass). They check pipeline logic, not prediction quality |
 | Live demo | Streamlit Community Cloud (link above); needs your own Gemini API key for live runs, or use Preview mode |
 | Predictive evidence | **None yet.** 6 saved sessions locally, 0 forward-evaluated. Brier/hit-rate numbers are not reportable until n ≥ 30–60 |
 
@@ -24,13 +24,15 @@ Built with Python, `google-genai` (Pydantic structured outputs), optional OpenAI
 
 ## What It Does
 
-1. **Stage 0 — Researcher:** an LLM turns raw `yfinance` headlines + the computed 7-day % change into a short `FactBriefing` (filtering is prompt-based, not a trained classifier).
+1. **Stage 0 — News ranking + Researcher:** `src/news_ranker.py` first sorts each headline into Tier 1–4 using a hand-written publisher list and clickbait keyword rules (e.g., Reuters/SEC = T1, CNBC = T2, Motley Fool = T3, listicle headlines = T4 and dropped), applies a recency decay, and computes an evidence-quality score (0–100). An LLM then turns the remaining headlines + the computed 7-day % change into a short `FactBriefing`. Both steps are rule/prompt-based, not trained classifiers.
 2. **Stage 1 — Blind vote:** 5 personas (Retail FOMO, Fundamentalist, Paranoid Bear, Contrarian, Macro Analyst) vote concurrently (`asyncio.gather`) with confidence and a 5-day up-probability.
 3. **Stage 2 — Limited-information debate:** each agent sees only the briefing, an anonymized vote tally, its own prior vote, and earlier debate turns. Other agents' Stage 1 reasoning is not passed into the prompt (covered by unit tests).
 4. **Stage 3 — Final secret vote + telemetry:** opinion shift rate, herding rate, confidence polarization, vote entropy.
 5. **Counterfactual branches (optional):** the same briefing is run through 4 setups (single agent / isolated crowd / limited debate / full social pressure) to compare outcomes.
 6. **Meta-judges:** 3 LLM evaluators on different models score the branches; a final judge summarizes.
 7. **Forward evaluator:** after T+1/5/10 trading days, compares the verdict with realized returns vs SPY. Uses only prices after the session date.
+
+**Two run modes:** `Research Lab` (all branches + 3 judges) or `Live Signal` (skips the extra branches/judges for a faster, cheaper run).
 
 ```mermaid
 flowchart TD
@@ -58,7 +60,7 @@ flowchart TD
 - **`scripts/batch_run.py` (Path A):** daily collector to accumulate forward-evaluated sessions. Not yet run long enough to produce results.
 - **`src/historical_dataset.py` + `scripts/train_calibrator.py` (Path B):** builds a masked dataset from SEC 8-K press releases and fits a small logistic calibrator. Not yet run at a sample size that supports any conclusion.
 - **Unsloth export:** only exports ChatML files. **No model has been fine-tuned.**
-- **`src/strategy.py` / `src/paper_portfolio.py`:** rule-based paper-trading ticket + ledger. No paper-trade track record yet.
+- **`src/strategy.py` / `src/paper_portfolio.py`:** rule-based paper-trading ticket + ledger, including an evidence gate (no trade unless evidence score ≥ 35 or at least one Tier 1 source). The tier lists and the 35 threshold are hand-picked, not tuned on data. No paper-trade track record yet.
 
 ---
 
@@ -68,7 +70,7 @@ flowchart TD
 python -m pip install -r requirements.txt
 Copy-Item .env.example .env      # add GEMINI_API_KEY
 python -m streamlit run app.py   # or run_dashboard.bat
-python -m pytest -q              # 22 tests, no API key needed
+python -m pytest -q              # 29 tests, no API key needed
 ```
 
 Default models are set in `.env` (`DEFAULT_MODEL`, `META_JUDGE_MODELS`) and can be changed from the sidebar.
@@ -85,11 +87,12 @@ src/prompts.py              persona + stage prompts (information limits enforced
 src/llm_client.py           Gemini / OpenAI / Anthropic / Ollama clients, retry on 429/503
 src/schemas.py              Pydantic models
 src/data_fetcher.py         yfinance news + 7D change
+src/news_ranker.py          rule-based source tiering, recency decay, evidence score
 src/evaluator.py            forward evaluation vs SPY
 src/historical_dataset.py   SEC 8-K masked dataset (experimental)
 src/strategy.py, src/paper_portfolio.py   paper-trading rules (experimental)
 scripts/                    batch collector, calibrator
-tests/                      22 tests (orchestrator, training pipeline, strategy, chart, translator)
+tests/                      29 tests (orchestrator, news ranker, training pipeline, strategy, chart, translator)
 ```
 
 ---

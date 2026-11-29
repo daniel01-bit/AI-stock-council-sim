@@ -1994,9 +1994,16 @@ def _render_session_god_view(record: SessionRecord) -> None:
 
     # 3. Market Brief
     st.subheader(tr("sec_market_brief", th))
+    tc = briefing.tier_counts
+    tier_caption = (
+        f" · Evidence {briefing.evidence_quality_score:.0f}/100 "
+        f"(T1:{tc.get('T1', 0)} T2:{tc.get('T2', 0)} T3:{tc.get('T3', 0)} · T4 dropped:{briefing.dropped_tier4_count})"
+        if tc or briefing.dropped_tier4_count > 0
+        else ""
+    )
     st.caption(
         f"News + 7-day price only · {briefing.price_start_date} to {briefing.price_end_date} · "
-        f"{briefing.discarded_noise_count} noise filtered"
+        f"{briefing.discarded_noise_count} noise filtered{tier_caption}"
     )
     st.markdown(
         f'<div class="briefing-lead">{html.escape(briefing.executive_summary)}</div>',
@@ -2015,8 +2022,12 @@ def _render_session_god_view(record: SessionRecord) -> None:
         with st.expander(f"{tr('news_sources', th)} ({len(record.raw_news)})"):
             for idx, item in enumerate(record.raw_news, start=1):
                 title_md = f"[{item.title}]({item.url})" if item.url else item.title
-                st.markdown(f"**{idx:02d}. {title_md}**")
-                st.caption(f"{item.publisher} · {item.published_at or 'date unavailable'}")
+                tier_badge = f"`[T{item.source_tier}]`"
+                st.markdown(f"**{idx:02d}.** {tier_badge} **{title_md}**")
+                st.caption(
+                    f"{item.publisher} · {item.tier_label} · Weight {item.effective_weight:.2f} · "
+                    f"{item.published_at or 'date unavailable'}"
+                )
                 if item.summary:
                     st.write(item.summary)
 
@@ -2637,12 +2648,17 @@ def main() -> None:
             is_custom=use_custom_model and effective_model_id != selected_spec.model_id,
         )
 
-        # 3. Experiment Lab & Selectable Meta-Judge Slots
+        # 3. Dual-Mode Run Selector (Live Signal Fast vs. Research Lab + 3 Meta-Judges)
         st.markdown(f'<div class="sidebar-group-label">{html.escape(tr("sec_lab_judges", th))}</div>', unsafe_allow_html=True)
-        enable_lab = st.toggle(
-            tr("run_lab_toggle", th),
-            value=True,
+        mode_labels = [tr("mode_research_lab", th), tr("mode_live_signal", th)]
+        selected_run_mode = st.radio(
+            "Run Mode",
+            options=mode_labels,
+            index=0,
+            label_visibility="collapsed",
+            key="run_mode_selector",
         )
+        enable_lab = selected_run_mode == mode_labels[0]
         with st.expander(tr("meta_judge_models", th), expanded=False):
             j1_label = st.selectbox(
                 "Judge 1",

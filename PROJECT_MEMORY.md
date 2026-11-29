@@ -2,8 +2,8 @@
 
 **Project Name:** `Stock Council Simulator (P5)`  
 **Repository:** `https://github.com/daniel01-bit/AI-stock-council-sim`  
-**Current Version / Phase:** `v2.3 (Stability, De-Biased Meta-Judges & Standalone Strategy — 18/18 Tests Passing)`  
-**Last Updated:** `2026-11-28`
+**Current Version / Phase:** `v2.4 (News Source Tiering, Token-Budget Allocation, Gate 5 Evidence Quality & Dual-Mode Run Selector — 29/29 Tests Passing)`  
+**Last Updated:** `2026-11-29`
 
 ---
 
@@ -62,8 +62,8 @@
 ---
 
 ## 5. Current State & Next Immediate Action
-- **Completed:** `v2.1` Standalone Behavioral Finance Lab live-verified on `AAPL` (`BUY`, `judge_1`/`gemini-3.6-flash` peer-selected, `data/judge_scoreboard.json` created), `9/9` pytest passing, Streamlit running on `http://localhost:8501`.
-- **Active Blocker:** None. (Forward `T+1D/5D/10D` scores will mature automatically as live market days pass — click `Evaluate Forward Returns` in the sidebar to update Win Rates & Brier Scores.)
+- **Completed:** `v2.4` implemented and verified (`29/29` pytest passing, 0 warnings; `5/5` legacy history JSON backward-compatible; live `yfinance` `NVDA` Sunday smoke test confirmed Gate 5 blocks T3-only Motley Fool noise at `33.5/100 < 35.0`; fresh Streamlit daemon live on `http://localhost:8501`). Includes News Source Tiering (T1–T4) + Recency Decay + Proportional Token/Char Budget (`src/news_ranker.py`), Gate 5 Evidence Quality Gate (`src/strategy.py`), Dual-Mode Run Selector (`Research Lab` vs `Live Signal`) + Tier Badges (`app.py`), Thai UI mode (`src/i18n.py`), and Path 1 Live Outcome Tracker (`src/outcome_tracker.py`).
+- **Active Blocker:** None. Local changes since commit `d34ce60` are ready to review/push when requested.
 - **Next Immediate Action:**
-  1. Run 5–10 diverse tickers in v2.1 Lab mode (`http://localhost:8501`) to accumulate forward-run evaluation samples across all 3 Meta-Judge models.
-  2. Proceed to `v2.2` (Dynamic Trait Population 10–15 Agents + Parallel Bulletin Board) when ready.
+  1. Run `Live Signal (Fast · Profit Path)` on active market-day tickers (when T1/T2 wires are live) to accumulate `T+5D` Paper Portfolio Ledger samples.
+  2. Expand Path B Masked SEC 8-K Eval (`scripts/train_calibrator.py --run-eval --limit 60`) to reach `n >= 60` for `calibrator_v1.json`.

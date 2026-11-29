@@ -16,7 +16,7 @@
 | :--- | :--- |
 | ผู้เขียนโค้ด | AI coding assistant เขียนเกือบทั้งหมด ผู้จัดทำออกแบบการทดลอง ข้อจำกัด UX และรัน/ตรวจผลจริง |
 | ขนาด | ~10,700 บรรทัด (`app.py` ไฟล์เดียว ~3,000 บรรทัด ยังไม่ refactor) |
-| เทสต์ | 22 tests ใช้ **LLM จำลอง (mock)** ผ่านทั้งหมด ตรวจ logic ของ pipeline ไม่ได้วัดความแม่นในการทำนาย |
+| เทสต์ | 29 tests ใช้ **LLM จำลอง (mock)** ผ่านทั้งหมด ตรวจ logic ของ pipeline ไม่ได้วัดความแม่นในการทำนาย |
 | เดโม | Streamlit Cloud (ลิงก์ด้านบน) ต้องใส่ Gemini API key เอง หรือใช้โหมด Preview |
 | หลักฐานการทำนาย | **ยังไม่มี** มี 6 session ในเครื่อง ประเมินผลไปข้างหน้าแล้ว 0 รายการ ต้องมี n ≥ 30–60 ก่อนจึงรายงานได้ |
 
@@ -24,7 +24,7 @@
 
 ## ระบบทำอะไรบ้าง
 
-1. **Stage 0 — Researcher:** LLM สรุปพาดหัวข่าวจาก `yfinance` + % เปลี่ยน 7 วันเป็น `FactBriefing` (การกรองข่าวทำผ่าน prompt ไม่ใช่โมเดลที่เทรนเอง)
+1. **Stage 0 — จัดอันดับข่าว + Researcher:** `src/news_ranker.py` แบ่งข่าวเป็น Tier 1–4 ด้วยรายชื่อสำนักข่าวที่เขียนเอง + กฎจับพาดหัว clickbait (Reuters/SEC = T1, CNBC = T2, Motley Fool = T3, พาดหัวแนว listicle = T4 ตัดทิ้ง) ลดน้ำหนักข่าวเก่า และคำนวณคะแนนคุณภาพหลักฐาน 0–100 จากนั้น LLM สรุปเป็น `FactBriefing` (ทั้งสองขั้นใช้กฎ/prompt ไม่ใช่โมเดลที่เทรนเอง)
 2. **Stage 1 — โหวตแบบปิดตา:** 5 บุคลิก (Retail FOMO, Fundamentalist, Paranoid Bear, Contrarian, Macro Analyst) โหวตพร้อมกันด้วย `asyncio.gather`
 3. **Stage 2 — ถกเถียงแบบข้อมูลจำกัด:** แต่ละตัวเห็นแค่ briefing, ผลโหวตรวมแบบไม่ระบุชื่อ, โหวตเดิมของตัวเอง และบทสนทนาก่อนหน้า (มี unit test ตรวจ)
 4. **Stage 3 — โหวตลับรอบสุดท้าย + วัดพฤติกรรม:** opinion shift, herding, polarization, entropy
@@ -58,7 +58,8 @@ flowchart TD
 - **`scripts/batch_run.py` (Path A):** เก็บ session รายวันเพื่อประเมินผล ยังรันไม่นานพอให้มีผล
 - **`src/historical_dataset.py` + `scripts/train_calibrator.py` (Path B):** สร้าง dataset จากข่าว SEC 8-K แบบปิดชื่อ + calibrator เล็กๆ ยังไม่ได้รันในขนาดที่สรุปผลได้
 - **Unsloth export:** แค่ส่งออกไฟล์ ChatML **ยังไม่ได้ fine-tune โมเดลใดๆ**
-- **`src/strategy.py` / `src/paper_portfolio.py`:** กติกาเทรดจำลอง + บัญชี ยังไม่มีประวัติเทรดจำลอง
+- **`src/strategy.py` / `src/paper_portfolio.py`:** กติกาเทรดจำลอง + บัญชี มีด่านคุณภาพหลักฐาน (ไม่เทรดถ้าคะแนน < 35 และไม่มีข่าว Tier 1) โดยรายชื่อ tier และเกณฑ์ 35 ตั้งเอง ไม่ได้จูนจากข้อมูล ยังไม่มีประวัติเทรดจำลอง
+- **โหมดรัน 2 แบบ:** `Research Lab` (ครบทุก branch + 3 judges) หรือ `Live Signal` (ข้ามส่วนทดลองเพื่อให้เร็วและถูกกว่า)
 
 ---
 
@@ -68,7 +69,7 @@ flowchart TD
 python -m pip install -r requirements.txt
 Copy-Item .env.example .env      # ใส่ GEMINI_API_KEY
 python -m streamlit run app.py   # หรือ run_dashboard.bat
-python -m pytest -q              # 22 tests ไม่ต้องใช้ API key
+python -m pytest -q              # 29 tests ไม่ต้องใช้ API key
 ```
 
 ---

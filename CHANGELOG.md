@@ -4,6 +4,25 @@ All notable additions, structural choices, and environment adaptations for **Sto
 
 ---
 
+## [v2.4.0] — 2026-11-29 (News Source Tiering, Token-Budget Allocation, Gate 5 & Dual-Mode)
+
+### Added & Upgraded
+- **Deterministic News Source Tiering & Token Budget (`src/news_ranker.py`, `src/data_fetcher.py`, `src/schemas.py`):**
+  - Classifies every fetched article into Tier 1 (`1.0x`, `650` chars — SEC/Reuters/Bloomberg/WSJ/FT/AP/Dow Jones/PR wires), Tier 2 (`0.7x`, `320` chars — CNBC/Barron's/MarketWatch/Yahoo Finance), Tier 3 (`0.3x`, `120` chars, capped at `MAX_TIER3_ITEMS=3` — Motley Fool/Yahoo Finance Video/Stocktwits/Seeking Alpha/Benzinga), and Tier 4 (`0` chars, dropped pre-LLM — clickbait/listicle headlines).
+  - Applies exponential recency decay (`exp(-hours / 72.0)`, floored at `0.10`) and computes an `evidence_quality_score` (`0–100`) plus `tier_counts` (`T1/T2/T3`) and `dropped_tier4_count`.
+- **Tier-Aware Researcher & Council Prompts (`src/prompts.py`, `src/orchestrator.py`):**
+  - Annotates every article with `[TIER X · label · Weight Y]` and instructs the Researcher to anchor facts in T1/T2 sources and prefix `verified_facts` with `[T1]`/`[T2]`/`[T3]`.
+  - Deterministically binds `evidence_quality_score`, `tier_counts`, and `dropped_tier4_count` onto `FactBriefing`.
+- **Gate 5 — Evidence Quality Gate (`src/strategy.py`):**
+  - Enforces `evidence_quality_score >= 35.0` OR `T1 >= 1`; otherwise forces `NO TRADE` (`alloc_pct = 0.0`) so pure retail/clickbait noise can never trigger a trade.
+- **Dual-Mode Run Selector & Tier Badges (`app.py`, `src/i18n.py`):**
+  - Replaced single Lab toggle with a Dual-Mode `st.radio` selector: `Research Lab (4 Branches + 3 Judges)` vs. `Live Signal (Fast · Profit Path)` (skips 3-Judge & Full-Herd overhead for faster, cleaner production signal generation).
+  - Added Evidence Quality Score display and `[T1]`/`[T2]`/`[T3]` badges in Market Brief & News Sources.
+- **Verification (`tests/test_news_ranker.py`):**
+  - Expanded test suite to **29/29 passing tests** (0 warnings), verified `5/5` legacy history JSON backward compatibility, and confirmed live `yfinance` `NVDA` Sunday smoke test (`33.5/100`, 3x Motley Fool T3 → automatically blocked by Gate 5).
+
+---
+
 ## [v2.1.1] — 2026-11-26 (Hardening & Maintainability Pass)
 
 ### Fixed & Improved

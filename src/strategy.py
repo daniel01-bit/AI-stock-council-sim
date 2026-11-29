@@ -26,6 +26,7 @@ DEFAULT_CALIBRATOR_PATH = config.DATA_DIR / "calibrator_v1.json"
 
 EVENT_MIN_ABS_7D_MOVE_PCT = 5.0
 EVENT_MIN_VERIFIED_FACTS = 3
+MIN_EVIDENCE_QUALITY_SCORE = 35.0
 LONG_PROB_THRESHOLD = 58.0
 SHORT_PROB_THRESHOLD = 42.0
 MAX_POLARIZATION_ALLOWED = 1.5
@@ -182,11 +183,32 @@ def build_strategy_ticket(
         f"conf_polarization={polar:+.2f} (limit < +{MAX_POLARIZATION_ALLOWED:.1f})."
     )
 
+    # Gate 5 (v2.4): Evidence Quality Gate (prevent trading when only low-reliability T3 noise exists)
+    has_t1 = briefing.tier_counts.get("T1", 0) >= 1
+    evidence_passed = briefing.evidence_quality_score >= MIN_EVIDENCE_QUALITY_SCORE or has_t1
+    if evidence_passed:
+        notes.append(
+            f"PASS Evidence Gate: quality={briefing.evidence_quality_score:.0f}/100 "
+            f"(T1={briefing.tier_counts.get('T1', 0)}, T2={briefing.tier_counts.get('T2', 0)}, T3={briefing.tier_counts.get('T3', 0)})."
+        )
+    else:
+        notes.append(
+            f"FAIL Evidence Gate: quality={briefing.evidence_quality_score:.0f}/100 (<{MIN_EVIDENCE_QUALITY_SCORE:.0f}) "
+            "and 0 Tier-1 institutional sources."
+        )
+
     anti_fomo = _detect_anti_fomo_divergence(stage3_votes)
     if anti_fomo:
         notes.append("FLAG Anti-FOMO Divergence: Retail FOMO opposes both Contrarian & Macro Analyst.")
 
-    all_passed = event_passed and edge_passed and consensus_passed and polarization_passed and desired_side is not None
+    all_passed = (
+        event_passed
+        and evidence_passed
+        and edge_passed
+        and consensus_passed
+        and polarization_passed
+        and desired_side is not None
+    )
     if all_passed and desired_side in ("LONG", "SHORT"):
         raw_edge = abs((effective_prob / 100.0) - 0.50) * 2.0
         alloc_pct = min(MAX_ALLOC_PCT, round(raw_edge * 50.0, 1))
@@ -202,6 +224,7 @@ def build_strategy_ticket(
         effective_prob_up_5d=effective_prob,
         prob_source=prob_source,
         event_trigger_passed=event_passed,
+        evidence_gate_passed=evidence_passed,
         edge_gate_passed=edge_passed,
         consensus_gate_passed=consensus_passed,
         polarization_gate_passed=polarization_passed,

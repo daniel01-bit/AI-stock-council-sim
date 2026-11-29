@@ -24,6 +24,10 @@ class RawNewsItem(BaseModel):
     published_at: str = ""
     summary: str = ""
     url: str = ""
+    source_tier: int = Field(default=3, ge=1, le=4)
+    tier_label: str = "T3 · Retail/Opinion"
+    effective_weight: float = Field(default=0.3, ge=0.0, le=1.0)
+    allocated_chars: int = Field(default=0, ge=0)
 
 
 class MarketContext(BaseModel):
@@ -38,6 +42,9 @@ class MarketContext(BaseModel):
     price_end_date: str
     price_change_7d_pct: float
     news_items: list[RawNewsItem] = Field(default_factory=list)
+    evidence_quality_score: float = Field(default=50.0, ge=0.0, le=100.0)
+    tier_counts: dict[str, int] = Field(default_factory=dict)
+    dropped_tier4_count: int = Field(default=0, ge=0)
     data_warning: str | None = None
 
     @field_validator("ticker")
@@ -88,6 +95,9 @@ class FactBriefing(BaseModel):
     key_risks: list[str] = Field(default_factory=list)
     discarded_noise_count: int = Field(default=0, ge=0)
     news_items_reviewed: int = Field(default=0, ge=0)
+    evidence_quality_score: float = Field(default=50.0, ge=0.0, le=100.0)
+    tier_counts: dict[str, int] = Field(default_factory=dict)
+    dropped_tier4_count: int = Field(default=0, ge=0)
     data_warning: str | None = None
 
 
@@ -341,6 +351,7 @@ class StrategyTicket(BaseModel):
     effective_prob_up_5d: float = Field(default=50.0, ge=0.0, le=100.0)
     prob_source: str = "council_stage3"
     event_trigger_passed: bool = False
+    evidence_gate_passed: bool = True
     edge_gate_passed: bool = False
     consensus_gate_passed: bool = False
     polarization_gate_passed: bool = True

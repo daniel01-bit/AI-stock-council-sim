@@ -172,12 +172,22 @@ def format_fact_briefing(briefing: FactBriefing) -> str:
     risks = "\n".join(f"- {item}" for item in briefing.key_risks) or "- None identified."
     warning_block = f"\nDATA WARNING: {briefing.data_warning}\n" if briefing.data_warning else ""
 
+    tc = briefing.tier_counts
+    tier_line = (
+        f"Evidence Quality Score: {briefing.evidence_quality_score:.0f}/100 "
+        f"(T1 Institutional: {tc.get('T1', 0)} | T2 Financial Press: {tc.get('T2', 0)} | "
+        f"T3 Retail/Opinion: {tc.get('T3', 0)} | T4 Clickbait Dropped: {briefing.dropped_tier4_count})\n"
+        if tc or briefing.dropped_tier4_count > 0
+        else f"Evidence Quality Score: {briefing.evidence_quality_score:.0f}/100\n"
+    )
+
     return (
         f"=== FACT BRIEFING ({briefing.ticker} — {briefing.company_name}) ===\n"
         f"As of (UTC): {briefing.as_of_utc}\n"
         f"7-Day Price Context: {briefing.price_change_7d_pct:+.2f}% "
         f"(${briefing.price_start_7d:.2f} on {briefing.price_start_date} -> "
         f"${briefing.price_end:.2f} on {briefing.price_end_date})\n"
+        f"{tier_line}"
         f"Articles Reviewed: {briefing.news_items_reviewed} "
         f"(Noise Filtered: {briefing.discarded_noise_count})\n"
         f"{warning_block}\n"
@@ -201,13 +211,14 @@ def _format_own_prior_block(own_stage1_vote: AgentVote | None) -> str:
 
 
 def build_researcher_prompt(context: MarketContext) -> str:
-    """Build Stage 0 prompt for the Researcher Agent from raw yfinance data."""
+    """Build Stage 0 prompt for the Researcher Agent from source-tiered, token-budgeted news."""
     if context.news_items:
         article_blocks = []
         for idx, item in enumerate(context.news_items, start=1):
-            summary_line = f"  Summary: {item.summary}" if item.summary else "  Summary: (none)"
+            summary_line = f"  Summary: {item.summary}" if item.summary else "  Summary: (headline only — low-tier budget)"
             article_blocks.append(
-                f"[{idx}] Title: {item.title}\n"
+                f"[{idx}] [TIER {item.source_tier} · {item.tier_label} · Weight {item.effective_weight:.2f}] "
+                f"Title: {item.title}\n"
                 f"  Publisher: {item.publisher} | Published: {item.published_at or 'unknown'}\n"
                 f"{summary_line}"
             )
@@ -221,10 +232,16 @@ def build_researcher_prompt(context: MarketContext) -> str:
         f"Prepare a FactBriefing for {context.ticker} ({context.company_name}).\n"
         f"7-Day Price Change: {context.price_change_7d_pct:+.2f}% "
         f"(${context.price_start_7d:.2f} on {context.price_start_date} -> "
-        f"${context.price_end:.2f} on {context.price_end_date}){warning_line}\n\n"
-        f"RAW NEWS ARTICLES ({len(context.news_items)} total):\n"
+        f"${context.price_end:.2f} on {context.price_end_date})\n"
+        f"Evidence Quality Score: {context.evidence_quality_score:.0f}/100 "
+        f"(Tier-4 clickbait pre-dropped: {context.dropped_tier4_count}){warning_line}\n\n"
+        f"RANKED & TOKEN-BUDGETED NEWS ARTICLES ({len(context.news_items)} kept):\n"
         f"{articles_text}\n\n"
-        "Filter out clickbait, duplicates, and unverified rumors, then return the structured briefing."
+        "WEIGHTING INSTRUCTIONS:\n"
+        "- Prioritize [TIER 1] (institutional wires/filings) and [TIER 2] (financial press) as primary factual anchors.\n"
+        "- Prefix each bullet in `verified_facts` with its highest supporting source tier tag (`[T1]`, `[T2]`, or `[T3]`).\n"
+        "- Treat [TIER 3] items strictly as retail sentiment/commentary, never as unverified hard facts.\n"
+        "- Filter out any remaining duplicates, off-topic macro fluff, or unverified rumors, then return the structured briefing."
     )
 
 

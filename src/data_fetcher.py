@@ -13,6 +13,7 @@ from typing import Any
 import yfinance as yf
 
 from config import MAX_NEWS_ITEMS
+from src.news_ranker import rank_and_budget_news
 from src.schemas import MarketContext, RawNewsItem
 
 _HTML_TAG_RE = re.compile(r"<[^>]+>")
@@ -174,10 +175,14 @@ def fetch_market_context(ticker: str, max_news_items: int = MAX_NEWS_ITEMS) -> M
         raw_news = []
         data_warning = f"News endpoint failed ({exc}); council proceeding with 7-day price change only."
 
-    news_items = _parse_news_items(raw_news, max_items=max_news_items)
+    fetched_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    raw_parsed = _parse_news_items(raw_news, max_items=max(max_news_items, 20))
+    ranked = rank_and_budget_news(raw_parsed, as_of_utc=fetched_at)
+    news_items = ranked.items
     if not news_items and data_warning is None:
         data_warning = (
-            f"Yahoo Finance returned 0 recent news articles for {normalized}. "
+            f"Yahoo Finance returned 0 verified news articles for {normalized} "
+            f"(Tier-4 clickbait dropped: {ranked.dropped_tier4_count}). "
             "Council decisions reflect limited news visibility + 7-day price change only."
         )
 
@@ -186,12 +191,15 @@ def fetch_market_context(ticker: str, max_news_items: int = MAX_NEWS_ITEMS) -> M
     return MarketContext(
         ticker=normalized,
         company_name=company_name,
-        fetched_at_utc=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        fetched_at_utc=fetched_at,
         price_start_7d=price_start,
         price_start_date=start_date,
         price_end=price_end,
         price_end_date=end_date,
         price_change_7d_pct=pct_change,
         news_items=news_items,
+        evidence_quality_score=ranked.evidence_quality_score,
+        tier_counts=ranked.tier_counts,
+        dropped_tier4_count=ranked.dropped_tier4_count,
         data_warning=data_warning,
     )

@@ -310,6 +310,9 @@ def build_authoritative_briefing(
         key_risks=[item.strip() for item in researcher_output.key_risks if item.strip()],
         discarded_noise_count=min(researcher_output.discarded_noise_count, len(context.news_items)),
         news_items_reviewed=len(context.news_items),
+        evidence_quality_score=context.evidence_quality_score,
+        tier_counts=dict(context.tier_counts),
+        dropped_tier4_count=context.dropped_tier4_count,
         data_warning=context.data_warning,
     )
 
